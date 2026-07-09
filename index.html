@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<title>Mi Presupuesto</title>
+<meta name="theme-color" content="#0F6E63" />
+<meta name="description" content="Presupuesto mensual de Cesar Andrés: cuentas, gastos y disponible semanal" />
+
+<!-- PWA -->
+<link rel="manifest" href="manifest.json" />
+<link rel="icon" href="icon-192.png" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Presupuesto" />
+<meta name="mobile-web-app-capable" content="yes" />
+
+<style>
+  html, body { margin:0; padding:0; background:#F7F6F2; overscroll-behavior-y: none; }
+  #root { min-height: 100vh; }
+</style>
+
+<!-- React + Babel (sin build) -->
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo } = React;
+
+// ---------- Iconos (SVG propios, sin dependencias externas) ----------
+const ICON_PATHS = {
+  PiggyBank: "M19 5c-1.5-1-3.5-1-5 0l-1 1H8c-2.5 0-4 1.8-4 4v1H3v3h1v2a2 2 0 0 0 2 2h1v1h3v-1h4v1h3v-2c1.2-.7 2-2 2-3.5V9c0-1-.4-1.8-1-2.5M15 9h.01",
+  CalendarClock: "M8 2v3M16 2v3M3.5 9h17M4 5h16a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM16 16l1.5 1.5M16 16v-2.5",
+  Wallet: "M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v3M3 7v11a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2H8M3 7l3-3h9",
+  ListChecks: "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9M11 12h9M11 18h9",
+  ArrowLeftRight: "M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4",
+  Settings2: "M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+  Trash2: "M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6h16zM10 11v6M14 11v6",
+  PlusCircle: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 8v8M8 12h8",
+  Check: "M20 6 9 17l-5-5",
+  X: "M18 6 6 18M6 6l12 12",
+  TrendingDown: "M23 18l-9.5-9.5-5 5L1 6M17 18h6v-6",
+  TrendingUp: "M23 6l-9.5 9.5-5-5L1 18M17 6h6v6",
+};
+function Icon({ name, size = 18, color = "currentColor" }) {
+  const d = ICON_PATHS[name];
+  if (!d) return null;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color}
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      style={{ display: "inline-flex", verticalAlign: "middle", flexShrink: 0 }}>
+      <path d={d} />
+    </svg>
+  );
+}
+
+// ---------- Utilidades ----------
+const COP = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 });
+const fmt = (n) => COP.format(Math.round(n || 0));
+const digits = (s) => Number(String(s).replace(/[^\d-]/g, "")) || 0;
+const uid = () => Math.random().toString(36).slice(2, 10);
+const startOfDay = (d) => { const x = new Date(d); x.setHours(0,0,0,0); return x; };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate()+n); return x; };
+const ddmm = (d) => `${String(d.getDate()).padStart(2,"0")}/${String(d.getMonth()+1).padStart(2,"0")}`;
+const todayISO = () => new Date().toISOString().slice(0,10);
+
+function nextPaydayFrom(day, from) {
+  const clampDay = (y, m) => {
+    const lastDay = new Date(y, m + 1, 0).getDate();
+    return new Date(y, m, Math.min(day, lastDay));
+  };
+  const t = startOfDay(from);
+  let candidate = startOfDay(clampDay(from.getFullYear(), from.getMonth()));
+  if (candidate <= t) {
+    let m = from.getMonth() + 1, y = from.getFullYear();
+    if (m > 11) { m = 0; y += 1; }
+    candidate = startOfDay(clampDay(y, m));
+  }
+  return candidate;
+}
+
+const C = {
+  bg: "#F7F6F2", surface: "#FFFFFF", ink: "#132A2A", teal: "#0F6E63",
+  tealSoft: "#E3F0EC", amber: "#C98A00", amberSoft: "#FBF0D8",
+  coral: "#B24A38", coralSoft: "#F6E5E0", mute: "#5E6E6C", line: "#E7E4DC",
+};
+
+const seed = {
+  config: { paydayDay: 20 },
+  accounts: [
+    { id: uid(), name: "Cuenta principal", balance: 3200000 },
+    { id: uid(), name: "Cuenta ahorros", balance: 1500000 },
+  ],
+  expenses: [
+    { id: uid(), name: "Arriendo", amount: 1800000, abonos: [] },
+    { id: uid(), name: "Servicios", amount: 350000, abonos: [] },
+    { id: uid(), name: "Mercado", amount: 600000, abonos: [] },
+  ],
+  movements: [],
+};
+
+const KEY = "budget:v1:state";
+
+function App() {
+  const [state, setState] = useState(seed);
+  const [tab, setTab] = useState("resumen");
+
+  useEffect(() => {
+    try { const raw = localStorage.getItem(KEY); if (raw) setState(JSON.parse(raw)); } catch (_) {}
+  }, []);
+  useEffect(() => {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (_) {}
+  }, [state]);
+
+  const patch = (p) => setState((s) => ({ ...s, ...p }));
+
+  const totalBalance = useMemo(() => state.accounts.reduce((a, x) => a + (x.balance || 0), 0), [state.accounts]);
+  const paidOf = (e) => (e.abonos || []).reduce((a, x) => a + x.amount, 0);
+  const remainingOf = (e) => Math.max(0, e.amount - paidOf(e));
+  const pending = useMemo(() => state.expenses.reduce((a, e) => a + remainingOf(e), 0), [state.expenses]);
+  const executed = useMemo(() => state.expenses.reduce((a, e) => a + paidOf(e), 0), [state.expenses]);
+  const pool = totalBalance - pending;
+
+  const weeks = useMemo(() => {
+    const t = startOfDay(new Date());
+    const pay = nextPaydayFrom(state.config.paydayDay, new Date());
+    if (pay <= t) return [];
+    const arr = [];
+    let cursor = t;
+    while (cursor < pay) {
+      const dow = cursor.getDay();
+      const daysUntilSunday = dow === 0 ? 0 : 7 - dow;
+      const sunday = addDays(cursor, daysUntilSunday);
+      const end = sunday < pay ? sunday : addDays(pay, -1);
+      arr.push({ start: cursor, end });
+      cursor = addDays(sunday, 1);
+    }
+    return arr;
+  }, [state.config.paydayDay]);
+
+  const perWeek = weeks.length ? pool / weeks.length : pool;
+  const daysToPay = Math.ceil((nextPaydayFrom(state.config.paydayDay, new Date()) - startOfDay(new Date())) / 86400000);
+
+  const setBalance = (id, v) => patch({ accounts: state.accounts.map(a => a.id === id ? { ...a, balance: v } : a) });
+  const addAccount = () => patch({ accounts: [...state.accounts, { id: uid(), name: "Nueva cuenta", balance: 0 }] });
+  const editAccount = (id, name) => patch({ accounts: state.accounts.map(a => a.id === id ? { ...a, name } : a) });
+  const delAccount = (id) => patch({ accounts: state.accounts.filter(a => a.id !== id) });
+
+  const addExpense = (name, amount) => patch({ expenses: [...state.expenses, { id: uid(), name, amount, abonos: [] }] });
+  const delExpense = (id) => {
+    const exp = state.expenses.find(e => e.id === id);
+    let accounts = state.accounts;
+    (exp?.abonos || []).forEach(ab => {
+      accounts = accounts.map(a => a.id === ab.acct ? { ...a, balance: a.balance + ab.amount } : a);
+    });
+    patch({ accounts, expenses: state.expenses.filter(e => e.id !== id) });
+  };
+  const addAbono = (expId, amount, acctId) => {
+    patch({
+      accounts: state.accounts.map(a => a.id === acctId ? { ...a, balance: a.balance - amount } : a),
+      expenses: state.expenses.map(e => e.id === expId
+        ? { ...e, abonos: [...(e.abonos || []), { id: uid(), amount, acct: acctId, date: todayISO() }] }
+        : e),
+    });
+  };
+  const delAbono = (expId, abonoId) => {
+    const exp = state.expenses.find(e => e.id === expId);
+    const ab = exp?.abonos.find(a => a.id === abonoId);
+    if (!ab) return;
+    patch({
+      accounts: state.accounts.map(a => a.id === ab.acct ? { ...a, balance: a.balance + ab.amount } : a),
+      expenses: state.expenses.map(e => e.id === expId ? { ...e, abonos: e.abonos.filter(a => a.id !== abonoId) } : e),
+    });
+  };
+
+  const addMovement = (kind, amount, note, acctId) => {
+    const delta = kind === "out" ? -amount : amount;
+    patch({
+      accounts: state.accounts.map(a => a.id === acctId ? { ...a, balance: a.balance + delta } : a),
+      movements: [{ id: uid(), date: todayISO(), kind, amount, note, acct: acctId }, ...state.movements],
+    });
+  };
+  const delMovement = (m) => {
+    const undo = m.kind === "out" ? m.amount : -m.amount;
+    patch({
+      accounts: state.accounts.map(a => a.id === m.acct ? { ...a, balance: a.balance + undo } : a),
+      movements: state.movements.filter(x => x.id !== m.id),
+    });
+  };
+
+  const s = styles;
+  return (
+    <div style={s.app}>
+      <header style={s.header}>
+        <div style={{ display: "flex", flexDirection: "column" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Icon name="PiggyBank" size={20} color={C.teal} />
+            <span style={{ fontWeight: 800, fontSize: 17, color: C.ink }}>Mi presupuesto</span>
+          </div>
+          <span style={{ fontSize: 10.5, color: C.mute, marginLeft: 28, marginTop: 1 }}>Creado por Cesar Andrés</span>
+        </div>
+        <div style={s.payChip}>
+          <Icon name="CalendarClock" size={13} />
+          {daysToPay > 0 ? `Pago en ${daysToPay} d` : "Define tu pago"}
+        </div>
+      </header>
+
+      <main style={s.main}>
+        {tab === "resumen" && <Resumen {...{ pool, perWeek, weeks, totalBalance, pending, executed }} />}
+        {tab === "cuentas" && <Cuentas {...{ accounts: state.accounts, setBalance, addAccount, editAccount, delAccount, totalBalance }} />}
+        {tab === "gastos" && <Gastos {...{ expenses: state.expenses, accounts: state.accounts, addExpense, delExpense, addAbono, delAbono, pending, executed }} />}
+        {tab === "mov" && <Movimientos {...{ movements: state.movements, accounts: state.accounts, addMovement, delMovement }} />}
+        {tab === "config" && <Config {...{ config: state.config, patch }} />}
+      </main>
+
+      <nav style={s.nav}>
+        {[
+          ["resumen", "Resumen", "PiggyBank"],
+          ["cuentas", "Cuentas", "Wallet"],
+          ["gastos", "Gastos", "ListChecks"],
+          ["mov", "Movim.", "ArrowLeftRight"],
+          ["config", "Ajustes", "Settings2"],
+        ].map(([k, label, iconName]) => (
+          <button key={k} onClick={() => setTab(k)} style={{ ...s.navBtn, color: tab === k ? C.teal : C.mute }}>
+            <Icon name={iconName} size={20} />
+            <span style={{ fontSize: 10, marginTop: 3 }}>{label}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+function Resumen({ pool, perWeek, weeks, totalBalance, pending, executed }) {
+  const s = styles;
+  const neg = pool < 0;
+  return (
+    <div style={{ display: "grid", gap: 14 }}>
+      <div style={{ ...s.card, background: neg ? C.coralSoft : C.tealSoft, borderColor: neg ? C.coral : C.teal }}>
+        <div style={s.label}>Disponible para gastar</div>
+        <div className="num" style={{ fontSize: 40, fontWeight: 800, color: neg ? C.coral : C.teal, lineHeight: 1.05 }}>{fmt(pool)}</div>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginTop: 8 }}>
+          <span className="num" style={{ fontSize: 22, fontWeight: 700, color: C.ink }}>{fmt(perWeek)}</span>
+          <span style={{ fontSize: 13, color: C.mute }}>por semana · {weeks.length || 0} restante{weeks.length === 1 ? "" : "s"}</span>
+        </div>
+        {neg && <div style={{ marginTop: 8, fontSize: 12.5, color: C.coral }}>Tus obligaciones pendientes superan el saldo. Ajusta gastos o revisa cuentas.</div>}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        <Mini iconName="Wallet" label="Saldo total" value={fmt(totalBalance)} tint={C.teal} />
+        <Mini iconName="TrendingDown" label="Oblig. pendientes" value={fmt(pending)} tint={C.coral} />
+      </div>
+      <Mini iconName="Check" label="Ya pagado este mes" value={fmt(executed)} tint={C.amber} full />
+
+      <div style={s.card}>
+        <div style={{ ...s.label, marginBottom: 10 }}>Restante por semana hasta el pago</div>
+        {weeks.length === 0 && <div style={{ fontSize: 13, color: C.mute }}>Define la fecha del próximo pago en Ajustes.</div>}
+        {weeks.map((w, i) => (
+          <div key={i} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "11px 0", borderBottom: i < weeks.length - 1 ? `1px solid ${C.line}` : "none" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+              <div style={{ ...s.weekDot, background: i === 0 ? C.teal : C.line }} />
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 600, color: C.ink }}>Semana {i + 1}</div>
+                <div style={{ fontSize: 11.5, color: C.mute }}>{ddmm(w.start)} – {ddmm(w.end)}{i === 0 ? " · esta semana" : ""}</div>
+              </div>
+            </div>
+            <span className="num" style={{ fontSize: 15, fontWeight: 700, color: pool < 0 ? C.coral : C.ink }}>{fmt(perWeek)}</span>
+          </div>
+        ))}
+      </div>
+      <p style={{ fontSize: 11.5, color: C.mute, lineHeight: 1.5, margin: "0 4px" }}>
+        El semanal se recalcula automáticamente: cada gasto que registres baja el saldo, el pool y el valor por semana.
+      </p>
+    </div>
+  );
+}
+
+function Mini({ iconName, label, value, tint, full }) {
+  return (
+    <div style={{ ...styles.card, gridColumn: full ? "1 / -1" : "auto", padding: "13px 14px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, color: tint, marginBottom: 4 }}>
+        <Icon name={iconName} size={14} /><span style={{ fontSize: 11.5, color: C.mute, fontWeight: 600 }}>{label}</span>
+      </div>
+      <div className="num" style={{ fontSize: 19, fontWeight: 700, color: C.ink }}>{value}</div>
+    </div>
+  );
+}
+
+function Cuentas({ accounts, setBalance, addAccount, editAccount, delAccount, totalBalance }) {
+  const s = styles;
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <SectionTitle title="Cuentas bancarias" sub={`Saldo total: ${fmt(totalBalance)}`} />
+      {accounts.map(a => (
+        <div key={a.id} style={s.card}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <input value={a.name} onChange={e => editAccount(a.id, e.target.value)} style={s.nameInput} />
+            <button onClick={() => delAccount(a.id)} style={s.iconBtn}><Icon name="Trash2" size={16} color={C.coral} /></button>
+          </div>
+          <MoneyInput value={a.balance} onChange={(v) => setBalance(a.id, v)} />
+        </div>
+      ))}
+      <button onClick={addAccount} style={s.addBtn}><Icon name="PlusCircle" size={18} />Agregar cuenta</button>
+    </div>
+  );
+}
+
+function Gastos({ expenses, accounts, addExpense, delExpense, addAbono, delAbono, pending, executed }) {
+  const s = styles;
+  const [name, setName] = useState("");
+  const [amt, setAmt] = useState(0);
+  const [openId, setOpenId] = useState(null);
+  const [abonoAmt, setAbonoAmt] = useState({});
+  const [abonoAcct, setAbonoAcct] = useState({});
+  const submit = () => { if (name.trim() && amt > 0) { addExpense(name.trim(), amt); setName(""); setAmt(0); } };
+  const paidOf = (e) => (e.abonos || []).reduce((a, x) => a + x.amount, 0);
+  const submitAbono = (expId) => {
+    const v = abonoAmt[expId] || 0;
+    const acct = abonoAcct[expId] || accounts[0]?.id;
+    if (v > 0 && acct) { addAbono(expId, v, acct); setAbonoAmt({ ...abonoAmt, [expId]: 0 }); }
+  };
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <SectionTitle title="Gastos planeados" sub={`Pendiente: ${fmt(pending)} · Pagado: ${fmt(executed)}`} />
+      <div style={{ ...s.card, display: "grid", gap: 8 }}>
+        <input placeholder="Concepto (ej. Transporte)" value={name} onChange={e => setName(e.target.value)} style={s.textInput} />
+        <MoneyInput value={amt} onChange={setAmt} placeholder="Valor presupuestado" />
+        <button onClick={submit} style={s.addBtn}><Icon name="PlusCircle" size={18} />Agregar gasto</button>
+      </div>
+      {expenses.map(e => {
+        const paid = paidOf(e);
+        const remaining = Math.max(0, e.amount - paid);
+        const pct = e.amount > 0 ? Math.min(100, (paid / e.amount) * 100) : 0;
+        const complete = remaining <= 0;
+        const open = openId === e.id;
+        return (
+          <div key={e.id} style={{ ...s.card, opacity: complete ? 0.85 : 1 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 14.5, fontWeight: 600, color: C.ink }}>{e.name}</div>
+                <div className="num" style={{ fontSize: 12.5, color: C.mute, marginTop: 2 }}>
+                  {fmt(paid)} de {fmt(e.amount)}{complete ? " · completo" : ` · faltan ${fmt(remaining)}`}
+                </div>
+              </div>
+              <button onClick={() => delExpense(e.id)} style={s.iconBtn}><Icon name="Trash2" size={15} color={C.coral} /></button>
+            </div>
+
+            <div style={s.progressTrack}>
+              <div style={{ ...s.progressFill, width: `${pct}%`, background: complete ? C.teal : C.amber }} />
+            </div>
+
+            {!complete && (
+              <button onClick={() => setOpenId(open ? null : e.id)} style={{ ...s.payBtn, background: C.tealSoft, color: C.teal, width: "100%", marginTop: 10 }}>
+                <Icon name="PlusCircle" size={15} />{open ? "Cancelar" : "Registrar abono"}
+              </button>
+            )}
+
+            {open && !complete && (
+              <div style={{ display: "grid", gap: 8, marginTop: 10, paddingTop: 10, borderTop: `1px solid ${C.line}` }}>
+                <MoneyInput value={abonoAmt[e.id] || 0} onChange={(v) => setAbonoAmt({ ...abonoAmt, [e.id]: v })} placeholder={`Máx. ${fmt(remaining)}`} />
+                <select value={abonoAcct[e.id] || accounts[0]?.id} onChange={ev => setAbonoAcct({ ...abonoAcct, [e.id]: ev.target.value })} style={s.select}>
+                  {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+                <button onClick={() => { submitAbono(e.id); setOpenId(null); }} style={s.addBtn}><Icon name="Check" size={16} />Confirmar abono</button>
+              </div>
+            )}
+
+            {e.abonos && e.abonos.length > 0 && (
+              <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${C.line}`, display: "grid", gap: 6 }}>
+                {e.abonos.map(ab => (
+                  <div key={ab.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5 }}>
+                    <span style={{ color: C.mute }}>{ab.date} · {accounts.find(a => a.id === ab.acct)?.name || "—"}</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <span className="num" style={{ fontWeight: 700, color: C.ink }}>{fmt(ab.amount)}</span>
+                      <button onClick={() => delAbono(e.id, ab.id)} style={s.iconBtn}><Icon name="X" size={13} color={C.mute} /></button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Movimientos({ movements, accounts, addMovement, delMovement }) {
+  const s = styles;
+  const [kind, setKind] = useState("out");
+  const [amt, setAmt] = useState(0);
+  const [note, setNote] = useState("");
+  const [acct, setAcct] = useState(accounts[0]?.id);
+  const submit = () => {
+    const a = acct || accounts[0]?.id;
+    if (a && amt > 0) { addMovement(kind, amt, note.trim() || (kind === "out" ? "Gasto" : "Ingreso"), a); setAmt(0); setNote(""); }
+  };
+  const acctName = (id) => accounts.find(a => a.id === id)?.name || "—";
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <SectionTitle title="Movimientos" sub="Gasto libre e ingresos afectan el saldo" />
+      <div style={{ ...s.card, display: "grid", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8 }}>
+          {[["out", "Gasto", C.coral], ["in", "Ingreso", C.teal]].map(([k, l, col]) => (
+            <button key={k} onClick={() => setKind(k)} style={{ ...s.toggle, flex: 1, background: kind === k ? col : "transparent", color: kind === k ? "#fff" : C.mute, borderColor: col }}>{l}</button>
+          ))}
+        </div>
+        <MoneyInput value={amt} onChange={setAmt} placeholder="Valor" />
+        <input placeholder="Nota (opcional)" value={note} onChange={e => setNote(e.target.value)} style={s.textInput} />
+        <select value={acct || accounts[0]?.id} onChange={e => setAcct(e.target.value)} style={s.select}>
+          {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </select>
+        <button onClick={submit} style={s.addBtn}><Icon name="PlusCircle" size={18} />Registrar</button>
+      </div>
+      {movements.length === 0 && <p style={{ fontSize: 13, color: C.mute, textAlign: "center" }}>Aún no hay movimientos.</p>}
+      {movements.map(m => (
+        <div key={m.id} style={{ ...s.card, padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Icon name={m.kind === "out" ? "TrendingDown" : "TrendingUp"} size={18} color={m.kind === "out" ? C.coral : C.teal} />
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 600, color: C.ink }}>{m.note}</div>
+              <div style={{ fontSize: 11.5, color: C.mute }}>{m.date} · {acctName(m.acct)}</div>
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span className="num" style={{ fontWeight: 700, color: m.kind === "out" ? C.coral : C.teal }}>{m.kind === "out" ? "-" : "+"}{fmt(m.amount)}</span>
+            <button onClick={() => delMovement(m)} style={s.iconBtn}><Icon name="Trash2" size={14} color={C.mute} /></button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Config({ config, patch }) {
+  const s = styles;
+  const nextPay = nextPaydayFrom(config.paydayDay, new Date());
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <SectionTitle title="Ajustes" sub="Ciclo de pago" />
+      <div style={s.card}>
+        <div style={s.label}>Día de pago (1–31)</div>
+        <input type="number" min={1} max={31} value={config.paydayDay}
+          onChange={e => {
+            const v = Math.min(31, Math.max(1, Number(e.target.value) || 1));
+            patch({ config: { ...config, paydayDay: v } });
+          }}
+          style={{ ...s.textInput, marginTop: 8 }} />
+        <p style={{ fontSize: 12, color: C.mute, marginTop: 10, lineHeight: 1.5 }}>
+          Próximo pago calculado: <strong style={{ color: C.ink }}>{nextPay.toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" })}</strong>.
+          Si tu día de pago cae en un mes más corto (ej. 31 en febrero), se ajusta automáticamente al último día del mes.
+        </p>
+        <p style={{ fontSize: 12, color: C.mute, marginTop: 8, lineHeight: 1.5 }}>
+          Las semanas siguen el calendario (lunes a domingo): la primera puede ser parcial (desde hoy hasta el domingo) y la última también, hasta el día antes del pago. Al pasar el día de pago, la app avanza sola al mes siguiente.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function SectionTitle({ title, sub }) {
+  return (
+    <div style={{ padding: "2px 4px 2px" }}>
+      <div style={{ fontSize: 18, fontWeight: 800, color: C.ink }}>{title}</div>
+      {sub && <div style={{ fontSize: 12.5, color: C.mute, marginTop: 2 }}>{sub}</div>}
+    </div>
+  );
+}
+function MoneyInput({ value, onChange, placeholder }) {
+  const [txt, setTxt] = useState(value ? new Intl.NumberFormat("es-CO").format(value) : "");
+  useEffect(() => { setTxt(value ? new Intl.NumberFormat("es-CO").format(value) : ""); }, [value]);
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
+      <span className="num" style={{ fontSize: 18, fontWeight: 700, color: C.teal }}>$</span>
+      <input
+        inputMode="numeric" placeholder={placeholder || "0"} value={txt}
+        onChange={(e) => { const n = digits(e.target.value); setTxt(n ? new Intl.NumberFormat("es-CO").format(n) : ""); onChange(n); }}
+        className="num"
+        style={{ flex: 1, border: "none", borderBottom: `1.5px solid ${C.line}`, background: "transparent", fontSize: 18, fontWeight: 700, color: C.ink, padding: "4px 0", outline: "none" }}
+      />
+    </div>
+  );
+}
+
+const styles = {
+  app: { maxWidth: 440, margin: "0 auto", minHeight: "100vh", background: C.bg, fontFamily: "'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif", display: "flex", flexDirection: "column", color: C.ink },
+  header: { position: "sticky", top: 0, zIndex: 10, background: C.bg, padding: "14px 16px 10px", display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: `1px solid ${C.line}` },
+  payChip: { display: "flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 600, color: C.teal, background: C.tealSoft, padding: "5px 10px", borderRadius: 999 },
+  main: { flex: 1, padding: "14px 14px 90px", overflowY: "auto" },
+  nav: { position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 440, background: C.surface, borderTop: `1px solid ${C.line}`, display: "flex", justifyContent: "space-around", padding: "8px 4px calc(8px + env(safe-area-inset-bottom))" },
+  navBtn: { flex: 1, background: "none", border: "none", display: "flex", flexDirection: "column", alignItems: "center", cursor: "pointer", padding: "4px 0" },
+  card: { background: C.surface, borderRadius: 16, padding: "15px 16px", border: `1px solid ${C.line}` },
+  label: { fontSize: 12.5, fontWeight: 600, color: C.mute, textTransform: "uppercase", letterSpacing: "0.04em" },
+  weekDot: { width: 9, height: 9, borderRadius: 999 },
+  nameInput: { border: "none", background: "transparent", fontSize: 15, fontWeight: 700, color: C.ink, outline: "none", flex: 1, padding: 0 },
+  textInput: { width: "100%", border: `1.5px solid ${C.line}`, borderRadius: 10, padding: "11px 12px", fontSize: 15, color: C.ink, outline: "none", background: C.surface },
+  select: { border: `1.5px solid ${C.line}`, borderRadius: 10, padding: "10px 12px", fontSize: 14, color: C.ink, background: C.surface, outline: "none" },
+  iconBtn: { background: "none", border: "none", cursor: "pointer", padding: 6, display: "flex" },
+  addBtn: { display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: C.teal, color: "#fff", border: "none", borderRadius: 12, padding: "13px", fontSize: 15, fontWeight: 700, cursor: "pointer" },
+  payBtn: { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, border: "none", borderRadius: 10, padding: "10px", fontSize: 13.5, fontWeight: 700, cursor: "pointer" },
+  toggle: { border: "1.5px solid", borderRadius: 10, padding: "10px", fontSize: 14, fontWeight: 700, cursor: "pointer" },
+  progressTrack: { height: 7, borderRadius: 999, background: C.line, marginTop: 10, overflow: "hidden" },
+  progressFill: { height: "100%", borderRadius: 999, transition: "width .2s ease" },
+};
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+
+<script>
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    });
+  }
+</script>
+</body>
+</html>
